@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#080004" />
+  <title>Butterfly — Neon Heart Tunnel</title>
+  <meta name="description" content="Hypnotic procedural neon pink butterfly heart tunnel generative artwork by Krrish." />
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      background: rgb(8, 0, 4);
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      filter: drop-shadow(0 0 16px rgba(255, 42, 133, 0.45));
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="butterflyCanvas"></canvas>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const cv = document.getElementById("butterflyCanvas");
+    const ctx = cv.getContext("2d", { alpha: false });
+
+    const POINTS_PER_RING = 45;
+    const TARGET_SCALES = [0.45, 1.4, 3.4, 8.2, 19.5];
+    const TRACE_RATE = 1.2;
+    const GROWTH_RATE = 1.018;
+    const MAX_SCALE = 150.0;
+    const RESET_SCALE = 0.05;
+
+    function smoothstep(edge0, edge1, x) {
+      const t = Math.max(0.0, Math.min(1.0, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3.0 - 2.0 * t);
+    }
+
+    // Build base curves
+    const baseHeart = [];
+    const baseButterfly = [];
+    for (let i = 0; i < POINTS_PER_RING; i++) {
+      const t = (i / POINTS_PER_RING) * Math.PI * 2;
+      const st = Math.sin(t);
+      const ct = Math.cos(t);
+
+      const hx = 16.0 * Math.pow(st, 3);
+      const hy = -(13.0 * ct - 5.0 * Math.cos(2 * t) - 2.0 * Math.cos(3 * t) - Math.cos(4 * t));
+      baseHeart.push({ x: hx, y: hy });
+
+      const rb = 15.0 + 1.0 * ct - 1.8 * Math.cos(2 * t) - 4.6 * Math.cos(4 * t);
+      const bx = rb * st * 1.12;
+      const by = -rb * ct * 0.96;
+      baseButterfly.push({ x: bx, y: by });
+    }
+
+    // Pre-rendered high-performance butterfly sprite offscreen canvas
+    const SPRITE_SIZE = 128;
+    const spriteCanvas = document.createElement("canvas");
+    spriteCanvas.width = SPRITE_SIZE;
+    spriteCanvas.height = SPRITE_SIZE;
+    const sctx = spriteCanvas.getContext("2d");
+    const half = SPRITE_SIZE / 2;
+
+    // Glowing aura
+    const aura = sctx.createRadialGradient(half, half, 4, half, half, half);
+    aura.addColorStop(0.0, "rgba(255, 130, 200, 0.95)");
+    aura.addColorStop(0.4, "rgba(255, 42, 133, 0.65)");
+    aura.addColorStop(0.8, "rgba(255, 20, 100, 0.2)");
+    aura.addColorStop(1.0, "rgba(255, 20, 100, 0)");
+    sctx.fillStyle = aura;
+    sctx.beginPath();
+    sctx.arc(half, half, half - 4, 0, Math.PI * 2);
+    sctx.fill();
+
+    // Wings
+    for (const side of [-1, 1]) {
+      // Upper wing
+      sctx.fillStyle = "rgba(255, 70, 155, 0.85)";
+      sctx.beginPath();
+      sctx.ellipse(half + (side > 0 ? 18 : -18), half - 14, 20, 17, (side * Math.PI) / 12, 0, Math.PI * 2);
+      sctx.fill();
+
+      sctx.fillStyle = "rgba(255, 160, 220, 0.80)";
+      sctx.beginPath();
+      sctx.ellipse(half + (side > 0 ? 14 : -14), half - 12, 13, 10, (side * Math.PI) / 12, 0, Math.PI * 2);
+      sctx.fill();
+
+      // Lower wing
+      sctx.fillStyle = "rgba(255, 42, 133, 0.85)";
+      sctx.beginPath();
+      sctx.ellipse(half + (side > 0 ? 14 : -14), half + 14, 14, 15, (-side * Math.PI) / 10, 0, Math.PI * 2);
+      sctx.fill();
+    }
+
+    // Body
+    sctx.fillStyle = "rgba(255, 235, 248, 0.95)";
+    sctx.beginPath();
+    sctx.ellipse(half, half, 3, 14, 0, 0, Math.PI * 2);
+    sctx.fill();
+
+    // Flap metadata
+    const flapMeta = [];
+    for (let i = 0; i < POINTS_PER_RING; i++) {
+      flapMeta.push({
+        phase: (i * 1.37) % (Math.PI * 2),
+        speed: 6.2 + (i % 5) * 0.65
+      });
+    }
+
+    // Floating stardust particles
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+
+    const N_PARTICLES = 75;
+    const particles = [];
+    for (let i = 0; i < N_PARTICLES; i++) {
+      particles.push({
+        x: Math.random(),
+        y: Math.random(),
+        vx: (Math.random() - 0.5) * 0.04,
+        vy: -0.015 - Math.random() * 0.035,
+        phase: Math.random() * Math.PI * 2
+      });
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      cv.width = Math.floor(width * dpr);
+      cv.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resize, { passive: true });
+    resize();
+
+    let mode = "BUILD";
+    const activeRings = [];
+    let buildIdx = 0;
+    let traceCount = 0.0;
+    let lastStamp = performance.now();
+    let isPaused = false;
+
+    // Interactive pointer sway
+    let targetTiltX = 0;
+    let targetTiltY = 0;
+    let tiltX = 0;
+    let tiltY = 0;
+
+    function handlePointer(clientX, clientY) {
+      targetTiltX = ((clientX / width) - 0.5) * 28;
+      targetTiltY = ((clientY / height) - 0.5) * 28;
+    }
+
+    window.addEventListener("mousemove", (e) => handlePointer(e.clientX, e.clientY), { passive: true });
+    window.addEventListener("touchmove", (e) => {
+      if (e.touches && e.touches[0]) {
+        handlePointer(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: true });
+
+    function drawRing(ringScale, count, ticksSec, cx, cy, unitScale) {
+      const morph = smoothstep(7.0, 22.0, ringScale);
+      const alpha = smoothstep(0.05, 0.25, ringScale) * (1.0 - smoothstep(105.0, MAX_SCALE, ringScale));
+      if (alpha <= 0.01) return;
+
+      const pixScale = ringScale * unitScale;
+      const bsize = Math.max(8, Math.min(180, Math.floor(Math.pow(ringScale, 0.70) * Math.min(width, height) * 0.0105)));
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+
+      const maxI = Math.min(POINTS_PER_RING, Math.floor(count));
+      for (let i = 0; i < maxI; i++) {
+        const h = baseHeart[i];
+        const b = baseButterfly[i];
+        const px = cx + (h.x + (b.x - h.x) * morph) * pixScale;
+        const py = cy + (h.y + (b.y - h.y) * morph) * pixScale;
+
+        if (px < -bsize || px > width + bsize || py < -bsize || py > height + bsize) continue;
+
+        const meta = flapMeta[i];
+        const flap = Math.abs(Math.cos(ticksSec * meta.speed + meta.phase));
+        const dw = Math.max(2, Math.floor(bsize * (0.10 + 0.90 * flap)));
+
+        ctx.globalAlpha = alpha * 0.92;
+        ctx.drawImage(spriteCanvas, px - dw * 0.5, py - bsize * 0.5, dw, bsize);
+      }
+
+      ctx.restore();
+    }
+
+    function updateParticles(dt, ticksSec) {
+      ctx.fillStyle = "rgba(255, 140, 205, 0.7)";
+      for (let i = 0; i < N_PARTICLES; i++) {
+        const p = particles[i];
+        p.x = (p.x + p.vx * dt + 1.0) % 1.0;
+        p.y = (p.y + p.vy * dt + 1.0) % 1.0;
+
+        const tw = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(ticksSec * 2.5 + p.phase));
+        ctx.globalAlpha = tw * 0.85;
+        const sz = 1.2 + tw * 1.5;
+        ctx.fillRect(p.x * width, p.y * height, sz, sz);
+      }
+      ctx.globalAlpha = 1.0;
+    }
+
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - lastStamp) / 1000.0, 0.05);
+      lastStamp = now;
+
+      if (isPaused) return;
+
+      const ticksSec = now / 1000.0;
+      tiltX += (targetTiltX - tiltX) * 0.06;
+      tiltY += (targetTiltY - tiltY) * 0.06;
+
+      const cx = width * 0.5 + tiltX;
+      const cy = height * 0.49 + tiltY;
+      const unitScale = Math.min(width, height) * 0.00138;
+
+      // Dark velvet void background
+      ctx.fillStyle = "rgb(8, 0, 4)";
+      ctx.fillRect(0, 0, width, height);
+
+      if (mode === "BUILD") {
+        for (let i = 0; i < activeRings.length; i++) {
+          drawRing(activeRings[i], POINTS_PER_RING, ticksSec, cx, cy, unitScale);
+        }
+        if (buildIdx < TARGET_SCALES.length) {
+          const cur = TARGET_SCALES[buildIdx];
+          traceCount += TRACE_RATE * (dt * 60.0);
+          drawRing(cur, traceCount, ticksSec, cx, cy, unitScale);
+          if (traceCount >= POINTS_PER_RING) {
+            activeRings.push(cur);
+            buildIdx++;
+            traceCount = 0.0;
+          }
+        } else {
+          mode = "TUNNEL";
+        }
+      } else {
+        const stepScale = Math.pow(GROWTH_RATE, dt * 60.0);
+        for (let i = 0; i < activeRings.length; i++) {
+          activeRings[i] *= stepScale;
+          if (activeRings[i] > MAX_SCALE) {
+            activeRings[i] = RESET_SCALE;
+          }
+          drawRing(activeRings[i], POINTS_PER_RING, ticksSec, cx, cy, unitScale);
+        }
+      }
+
+      updateParticles(dt, ticksSec);
+    }
+
+    requestAnimationFrame(loop);
+
+    // Controls
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        isPaused = !isPaused;
+      } else if (e.code === "KeyR") {
+        mode = "BUILD";
+        activeRings.length = 0;
+        buildIdx = 0;
+        traceCount = 0.0;
+      }
+    });
+
+    window.addEventListener("click", () => {
+      if (mode === "TUNNEL") {
+        // Subtle burst or speed tap
+        for (let i = 0; i < activeRings.length; i++) {
+          activeRings[i] *= 1.15;
+        }
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      isPaused = document.hidden;
+      if (!isPaused) lastStamp = performance.now();
+    });
+  })();
+  </script>
+</body>
+</html>

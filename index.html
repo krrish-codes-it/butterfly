@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#08000f" />
+  <title>Butterfly — Neon Purple Lily</title>
+  <meta name="description" content="3D Parametric Botanical Oriental Lily Bouquet in Neon Purple & Electric Violet (errorythm_lily_neon_purple.py), coded by Krrish." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308000f'/%3E%3Ccircle cx='32' cy='28' r='14' fill='%23ff0065'/%3E%3Cpath d='M32 42v16M28 48l4-4 4 4' stroke='%2338ff88' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
+  
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      background: radial-gradient(circle at 50% 45%, #180325 0%, #0c0114 55%, #050008 100%);
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #webgl-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    /* Cinematic Radial Vignette */
+    .vignette-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      background: radial-gradient(circle at 50% 48%, transparent 40%, rgba(5, 0, 8, 0.45) 80%, rgba(3, 0, 6, 0.85) 100%);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Audio Element (Zero-UI Persistent Background Music) -->
+  <audio id="bgMusic" src="audio/chalre-chalre-waal.mp3" autoplay preload="auto" loop playsinline></audio>
+
+  <!-- WebGL Render Canvas -->
+  <canvas id="webgl-canvas"></canvas>
+
+  <!-- Vignette -->
+  <div class="vignette-overlay"></div>
+
+
+
+  <!-- Three.js (Edge-cached local + reliable cdnjs fallback) -->
+  <script src="js/three.min.js"></script>
+  <script>
+    if (typeof THREE === "undefined") {
+      document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+    }
+  </script>
+
+  <script>
+  (() => {
+    "use strict";
+
+    // ========================================================================
+    // 1. INSTANT ZERO-UI BACKGROUND AUDIO ENGINE (PRIORITIES 3 & 4)
+    // ========================================================================
+    const bgMusic = document.getElementById("bgMusic");
+    bgMusic.volume = 0.90;
+    bgMusic.loop = true;
+
+    async function attemptAutoplay() {
+      try {
+        bgMusic.muted = false;
+        await bgMusic.play();
+      } catch (err) {
+        // When cold browser policy blocks unmuted audio on start, play muted immediately
+        try {
+          bgMusic.muted = true;
+          await bgMusic.play();
+        } catch (e) {}
+
+        // Unmute silently on the visitor's very first touch, swipe, click, or scroll
+        const unlock = () => {
+          bgMusic.muted = false;
+          if (bgMusic.paused) bgMusic.play();
+          window.removeEventListener("pointerdown", unlock);
+          window.removeEventListener("touchstart", unlock);
+          window.removeEventListener("click", unlock);
+          window.removeEventListener("keydown", unlock);
+          window.removeEventListener("wheel", unlock);
+        };
+        window.addEventListener("pointerdown", unlock, { passive: true, once: true });
+        window.addEventListener("touchstart", unlock, { passive: true, once: true });
+        window.addEventListener("click", unlock, { passive: true, once: true });
+        window.addEventListener("keydown", unlock, { passive: true, once: true });
+        window.addEventListener("wheel", unlock, { passive: true, once: true });
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", attemptAutoplay);
+    window.addEventListener("load", attemptAutoplay);
+    attemptAutoplay();
+
+    // ========================================================================
+    // 2. MATHEMATICAL UTILITIES
+    // ========================================================================
+    const clamp = (x, lo = 0.0, hi = 1.0) => Math.max(lo, Math.min(hi, x));
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / Math.max(1e-8, e1 - e0), 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    };
+    const smootherstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / Math.max(1e-8, e1 - e0), 0.0, 1.0);
+      return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    };
+
+    function evalCubicBezier(p0, p1, p2, p3, u) {
+      const om = 1.0 - u;
+      const om2 = om * om;
+      const om3 = om2 * om;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      return new THREE.Vector3(
+        om3 * p0[0] + 3.0 * om2 * u * p1[0] + 3.0 * om * u2 * p2[0] + u3 * p3[0],
+        om3 * p0[1] + 3.0 * om2 * u * p1[1] + 3.0 * om * u2 * p2[1] + u3 * p3[1],
+        om3 * p0[2] + 3.0 * om2 * u * p1[2] + 3.0 * om * u2 * p2[2] + u3 * p3[2]
+      );
+    }
+
+    function evalCubicBezierTangent(p0, p1, p2, p3, u) {
+      const om = 1.0 - u;
+      const om2 = om * om;
+      const u2 = u * u;
+      return new THREE.Vector3(
+        3.0 * om2 * (p1[0] - p0[0]) + 6.0 * om * u * (p2[0] - p1[0]) + 3.0 * u2 * (p3[0] - p2[0]),
+        3.0 * om2 * (p1[1] - p0[1]) + 6.0 * om * u * (p2[1] - p1[1]) + 3.0 * u2 * (p3[1] - p2[1]),
+        3.0 * om2 * (p1[2] - p0[2]) + 6.0 * om * u * (p2[2] - p1[2]) + 3.0 * u2 * (p3[2] - p2[2])
+      ).normalize();
+    }
+
+    function computeBishopFrame(tangents) {
+      const n = tangents.length;
+      const n1 = new Array(n);
+      const n2 = new Array(n);
+      let t0 = tangents[0];
+      let v = Math.abs(t0.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      n1[0] = new THREE.Vector3().crossVectors(t0, v).normalize();
+      n2[0] = new THREE.Vector3().crossVectors(t0, n1[0]).normalize();
+
+      for (let i = 1; i < n; i++) {
+        const prevT = tangents[i - 1];
+        const curT = tangents[i];
+        const axis = new THREE.Vector3().crossVectors(prevT, curT);
+        const len = axis.length();
+        if (len > 1e-6) {
+          axis.normalize();
+          const dot = clamp(prevT.dot(curT), -1.0, 1.0);
+          const angle = Math.acos(dot);
+          const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+          n1[i] = n1[i - 1].clone().applyQuaternion(q).normalize();
+          n2[i] = n2[i - 1].clone().applyQuaternion(q).normalize();
+        } else {
+          n1[i] = n1[i - 1].clone();
+          n2[i] = n2[i - 1].clone();
+        }
+      }
+      return { n1, n2 };
+    }
+
+    function buildBasisFromDir(direction, upHint = new THREE.Vector3(0, 1, 0)) {
+      const yAxis = direction.clone().normalize();
+      let up = upHint.clone();
+      if (Math.abs(yAxis.dot(up)) > 0.95) {
+        up = new THREE.Vector3(0, 0, 1);
+      }
+      const xAxis = new THREE.Vector3().crossVectors(up, yAxis).normalize();
+      const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+      const m = new THREE.Matrix4();
+      m.makeBasis(xAxis, yAxis, zAxis);
+      return m;
+    }
+
+    // ========================================================================
+    // 3. THREE.JS SCENE, CAMERA & ADAPTIVE RENDERING ENGINE
+    // ========================================================================
+    const canvas = document.getElementById("webgl-canvas");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x06010a);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(-0.02, 0.52, 3.85);
+
+    const isMobile = window.innerWidth <= 768;
+    const maxDPR = isMobile ? 1.5 : Math.min(window.devicePixelRatio, 2.0);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: !isMobile,
+      powerPreference: "high-performance",
+      stencil: false,
+      depth: true
+    });
+    renderer.setPixelRatio(maxDPR);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+
+    // Rich Botanical Studio Lights
+    const ambLight = new THREE.AmbientLight(0x280236, 0.65);
+    scene.add(ambLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff2fa, 1.45);
+    keyLight.position.set(-2.4, 4.8, 3.8);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0x751288, 0.9);
+    fillLight.position.set(3.2, -1.5, 2.5);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xff0065, 1.6);
+    rimLight.position.set(0.0, -3.2, -3.5);
+    scene.add(rimLight);
+
+    const bouquetGroup = new THREE.Group();
+    bouquetGroup.position.set(0.0, 0.22, 0.0);
+    scene.add(bouquetGroup);
+
+    // ========================================================================
+    // 4. VELVETY NEON PURPLE PROCEDURAL PALETTE & SHADER
+    // ========================================================================
+    // Stop colors matching errorythm_lily_neon_purple.py
+    const C_BLACK_PLUM = new THREE.Color(0x0c0312);
+    const C_DEEP_VIOLET = new THREE.Color(0x480022);
+    const C_ELECTRIC_PURPLE = new THREE.Color(0xff0065);
+    const C_VIOLET_LAVENDER = new THREE.Color(0xf755a8);
+    const C_BRIGHT_LAVENDER = new THREE.Color(0xffb4d8);
+    const C_SOFT_WHITE = new THREE.Color(0xffe8f3);
+    const C_NECTARY_LIME = new THREE.Color(0x42f068);
+    const C_STEM_DARK = new THREE.Color(0x0e2e14);
+    const C_STEM_BRIGHT = new THREE.Color(0x38f060);
+    const C_ANTHER_GOLD = new THREE.Color(0xff9e24);
+
+    const petalMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.28,
+      metalness: 0.05,
+      emissive: new THREE.Color(0x320025),
+      emissiveIntensity: 0.45,
+      side: THREE.DoubleSide,
+      shadowSide: THREE.DoubleSide
+    });
+
+    const stemMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.45,
+      metalness: 0.05,
+      side: THREE.DoubleSide
+    });
+
+    const leafMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.40,
+      metalness: 0.08,
+      side: THREE.DoubleSide
+    });
+
+    const wireframeMaterial = new THREE.LineBasicMaterial({
+      color: 0xff1c91,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending
+    });
+
+    const antherMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.65,
+      metalness: 0.05,
+      side: THREE.DoubleSide
+    });
+
+    // ========================================================================
+    // 5. PARAMETRIC GEOMETRY GENERATORS
+    // ========================================================================
+    const animatedElements = [];
+
+    // --- STEMS & PEDICELS ---
+    function buildStemGeometry(p0, p1, p2, p3, rBase, rTip, Nu = 32, Nv = 12) {
+      const uArr = [];
+      const tangents = [];
+      for (let i = 0; i < Nu; i++) {
+        const u = i / (Nu - 1);
+        uArr.push(u);
+        tangents.push(evalCubicBezierTangent(p0, p1, p2, p3, u));
+      }
+      const { n1, n2 } = computeBishopFrame(tangents);
+
+      const positions = [];
+      const colors = [];
+      const indices = [];
+
+      for (let i = 0; i < Nu; i++) {
+        const u = uArr[i];
+        const pos = evalCubicBezier(p0, p1, p2, p3, u);
+        let r = rBase * (1.0 - u) + rTip * u;
+        if (u > 0.90) r *= 1.0 + 0.25 * smoothstep(0.90, 1.0, u);
+
+        for (let j = 0; j < Nv; j++) {
+          const v = (j / Nv) * 2.0 - 1.0;
+          const theta = (v + 1.0) * Math.PI;
+          const ridge = 1.0 + 0.03 * Math.cos(6.0 * theta);
+          const rad = r * ridge;
+
+          const nX = Math.cos(theta) * n1[i].x + Math.sin(theta) * n2[i].x;
+          const nY = Math.cos(theta) * n1[i].y + Math.sin(theta) * n2[i].y;
+          const nZ = Math.cos(theta) * n1[i].z + Math.sin(theta) * n2[i].z;
+
+          positions.push(pos.x + rad * nX, pos.y + rad * nY, pos.z + rad * nZ);
+
+          // Deep emerald into violet stem striation
+          const mix = u;
+          const baseC = new THREE.Color().lerpColors(C_STEM_DARK, C_STEM_BRIGHT, mix);
+          const striation = 0.94 + 0.06 * Math.cos(6.0 * theta);
+          colors.push(baseC.r * striation, baseC.g * striation, baseC.b * striation);
+        }
+      }
+
+      for (let i = 0; i < Nu - 1; i++) {
+        for (let j = 0; j < Nv; j++) {
+          const nextJ = (j + 1) % Nv;
+          const a = i * Nv + j;
+          const b = (i + 1) * Nv + j;
+          const c = (i + 1) * Nv + nextJ;
+          const d = i * Nv + nextJ;
+          indices.push(a, b, d);
+          indices.push(b, c, d);
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+
+      return { geom, posArr: uArr.map(u => evalCubicBezier(p0, p1, p2, p3, u)), tanArr: tangents };
+    }
+
+    // --- LANCEOLATE LEAF ---
+    function buildLeafGeometry(origin, stemDir, azimuth, length, width, archDrop, twist) {
+      const Nu = 28;
+      const Nv = 12;
+      const positions = [];
+      const colors = [];
+      const indices = [];
+
+      const rotY = new THREE.Matrix4().makeRotationY(azimuth);
+
+      for (let i = 0; i < Nu; i++) {
+        const u = i / (Nu - 1);
+        const wProf = width * Math.pow(Math.max(0.0, Math.sin(Math.PI * Math.pow(u, 0.66))), 0.92) * (1.0 - 0.12 * u)
+          + 0.10 * width * Math.pow(1.0 - u, 3.0);
+        const reach = length * (0.90 * u + 0.10 * Math.sin(0.5 * Math.PI * u));
+        const elev = length * (0.46 * u - archDrop * Math.pow(u, 2.1));
+        const twAng = twist * Math.pow(u, 1.35);
+
+        for (let j = 0; j < Nv; j++) {
+          const v = (j / (Nv - 1)) * 2.0 - 1.0;
+          const fold = 0.055 * width * Math.pow(Math.abs(v), 1.35) * (1.0 - 0.45 * u) - 0.025 * width * Math.pow(v, 4.0);
+
+          const xLoc = wProf * v * Math.cos(twAng) - fold * Math.sin(twAng);
+          const zLoc = elev + wProf * v * Math.sin(twAng) + fold * Math.cos(twAng);
+          const yLoc = reach;
+
+          const pLocal = new THREE.Vector3(xLoc, yLoc, zLoc).applyMatrix4(rotY);
+          const pWorld = pLocal.add(origin);
+
+          positions.push(pWorld.x, pWorld.y, pWorld.z);
+
+          const midrib = Math.exp(-Math.pow(v / 0.12, 2.0));
+          const edgeGrad = Math.pow(Math.abs(v), 1.4);
+          const leafCol = new THREE.Color().lerpColors(C_STEM_BRIGHT, C_STEM_DARK, edgeGrad);
+          leafCol.lerp(new THREE.Color(0x164d26), midrib * 0.45);
+          colors.push(leafCol.r, leafCol.g, leafCol.b);
+        }
+      }
+
+      for (let i = 0; i < Nu - 1; i++) {
+        for (let j = 0; j < Nv - 1; j++) {
+          const a = i * Nv + j;
+          const b = (i + 1) * Nv + j;
+          const c = (i + 1) * Nv + (j + 1);
+          const d = i * Nv + (j + 1);
+          indices.push(a, b, d);
+          indices.push(b, c, d);
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+
+      return geom;
+    }
+
+    // --- LILY TEPAL (PETAL) ---
+    function buildLilyTepalGeometry(center, basis, azimuth, isInner, scale, openness, colorVariant) {
+      const Nu = 34;
+      const Nv = 18;
+      const positions = [];
+      const colors = [];
+      const indices = [];
+
+      const wMax = (isInner ? 0.46 : 0.39) * scale;
+      const length = (isInner ? 1.26 : 1.24) * scale;
+
+      const thetaBase = isInner ? 0.18 : 0.30;
+      const thetaFlare = (isInner ? 0.74 : 0.88) * openness + 0.14;
+      const thetaRecurve = (isInner ? 1.55 : 1.72) * Math.pow(openness, 1.18);
+
+      const rMid = new Float32Array(Nu);
+      const yMid = new Float32Array(Nu);
+      const angles = new Float32Array(Nu);
+
+      rMid[0] = (isInner ? 0.036 : 0.078) * scale;
+      yMid[0] = (isInner ? 0.035 : 0.0) * scale;
+
+      const ds = length / (Nu - 1);
+      for (let i = 0; i < Nu; i++) {
+        const u = i / (Nu - 1);
+        angles[i] = thetaBase
+          + thetaFlare * smoothstep(0.04, 0.58, u)
+          + (thetaRecurve - thetaFlare) * Math.pow(smoothstep(0.42, 1.0, u), 1.25);
+        if (i > 0) {
+          const ang = 0.5 * (angles[i - 1] + angles[i]);
+          rMid[i] = rMid[i - 1] + ds * Math.sin(ang);
+          yMid[i] = yMid[i - 1] + ds * Math.cos(ang);
+        }
+      }
+
+      const cosAz = Math.cos(azimuth);
+      const sinAz = Math.sin(azimuth);
+
+      for (let i = 0; i < Nu; i++) {
+        const u = i / (Nu - 1);
+        const envelope = Math.pow(Math.max(0.0, Math.sin(Math.PI * Math.pow(u, 0.58))), 0.72);
+        const tipRound = 1.0 - 0.12 * (u * u * u);
+        const wProfile = wMax * envelope * tipRound + 0.055 * scale * Math.pow(1.0 - u, 2.6);
+
+        const Ang = angles[i];
+        const outR = Math.cos(Ang);
+        const outY = -Math.sin(Ang);
+
+        const wrapR = rMid[i] + 0.16 * scale;
+        const cylBlend = 1.0 - 0.55 * smoothstep(0.35, 0.85, u);
+
+        for (let j = 0; j < Nv; j++) {
+          const v = (j / (Nv - 1)) * 2.0 - 1.0;
+          const furrow = 0.028 * scale * Math.exp(-Math.pow(v / 0.16, 2.0)) * (1.0 - 0.60 * u);
+          const reflex = 0.045 * scale * (v * v) * smoothstep(0.35, 0.90, u);
+          const ruffleAmp = (isInner ? 0.044 : 0.028) * scale * openness;
+          const ruffleEnv = Math.max(0.0, Math.sin(Math.PI * u)) * smoothstep(0.15, 0.88, u) * Math.pow(Math.abs(v), 2.3);
+          const phase = isInner ? 0.85 : -0.75;
+          const ruffle = ruffleAmp * ruffleEnv * Math.sin(6.0 * Math.PI * u + phase * Math.sign(v));
+          const dispOut = furrow + reflex + ruffle;
+
+          const phiLocal = (wProfile * v) / wrapR;
+          const phiEff = phiLocal * cylBlend;
+          const xPlanar = (wProfile * v) * (1.0 - cylBlend);
+
+          const rBaseSurf = wrapR * Math.cos(phiEff) - 0.16 * scale + dispOut * outR;
+          const xBaseSurf = wrapR * Math.sin(phiEff) + xPlanar;
+          const yLocal = yMid[i] + dispOut * outY;
+
+          // Rotate by azimuth in petal-flower coordinates
+          const px = xBaseSurf * cosAz + rBaseSurf * sinAz;
+          const pz = -xBaseSurf * sinAz + rBaseSurf * cosAz;
+          const py = yLocal;
+
+          const pWorld = new THREE.Vector3(px, py, pz).applyMatrix4(basis).add(center);
+          positions.push(pWorld.x, pWorld.y, pWorld.z);
+
+          // Neon Purple Palette stops
+          const throatStar = Math.exp(-Math.pow(u / 0.15, 2.0)) * Math.exp(-Math.pow(v / 0.22, 2.0));
+          const heartFlush = smoothstep(0.04, 0.20, u) * (1.0 - smoothstep(0.45, 0.82, u)) * (1.0 - smoothstep(0.30, 0.80, Math.abs(v)));
+          const deepV = smoothstep(0.07, 0.18, u) * (1.0 - smoothstep(0.36, 0.70, u)) * Math.exp(-Math.pow(v / 0.18, 2.0));
+
+          // Base tone: Soft White / Lavender
+          const c = new THREE.Color().copy(C_SOFT_WHITE);
+          c.lerp(C_BRIGHT_LAVENDER, smoothstep(0.2, 0.8, u) * 0.4);
+          c.lerp(C_VIOLET_LAVENDER, heartFlush * 0.85);
+          c.lerp(C_ELECTRIC_PURPLE, deepV * 0.95);
+          c.lerp(C_NECTARY_LIME, throatStar * 0.9);
+
+          colors.push(c.r, c.g, c.b);
+        }
+      }
+
+      for (let i = 0; i < Nu - 1; i++) {
+        for (let j = 0; j < Nv - 1; j++) {
+          const a = i * Nv + j;
+          const b = (i + 1) * Nv + j;
+          const c = (i + 1) * Nv + (j + 1);
+          const d = i * Nv + (j + 1);
+          indices.push(a, b, d);
+          indices.push(b, c, d);
+        }
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      geom.setIndex(indices);
+      geom.computeVertexNormals();
+
+      return geom;
+    }
+
+    // --- STAMENS, ANTHERS & PISTIL ---
+    function buildStamensAndPistil(center, basis, scale) {
+      const group = new THREE.Group();
+
+      // 1. Central Pistil
+      const Nu_s = 22;
+      const uArr_p = [];
+      const p0 = [0, 0, 0];
+      const p1 = [0.02 * scale, 0.36 * scale, 0.03 * scale];
+      const p2 = [0.04 * scale, 0.72 * scale, 0.07 * scale];
+      const p3 = [0.02 * scale, 1.02 * scale, 0.14 * scale];
+      const tan_p = [];
+      for (let i = 0; i < Nu_s; i++) {
+        const u = i / (Nu_s - 1);
+        uArr_p.push(u);
+        tan_p.push(evalCubicBezierTangent(p0, p1, p2, p3, u));
+      }
+      const { n1: pn1, n2: pn2 } = computeBishopFrame(tan_p);
+
+      const posPistil = [];
+      const colPistil = [];
+      const idxPistil = [];
+      const Nv_s = 8;
+
+      for (let i = 0; i < Nu_s; i++) {
+        const u = uArr_p[i];
+        const pos = evalCubicBezier(p0, p1, p2, p3, u);
+        const rBase = scale * 0.020 * (1.0 - 0.20 * u);
+        const isStigma = u > 0.84;
+
+        for (let j = 0; j < Nv_s; j++) {
+          const theta = (j / Nv_s) * Math.PI * 2.0;
+          let r = rBase;
+          if (isStigma) {
+            const sw = Math.sin(Math.PI * (u - 0.84) / 0.16);
+            const lobe = 1.0 + 0.45 * Math.cos(3.0 * theta);
+            r = rBase + scale * 0.022 * sw * lobe;
+          }
+
+          const pt = new THREE.Vector3(
+            pos.x + r * (Math.cos(theta) * pn1[i].x + Math.sin(theta) * pn2[i].x),
+            pos.y + r * (Math.cos(theta) * pn1[i].y + Math.sin(theta) * pn2[i].y),
+            pos.z + r * (Math.cos(theta) * pn1[i].z + Math.sin(theta) * pn2[i].z)
+          ).applyMatrix4(basis).add(center);
+
+          posPistil.push(pt.x, pt.y, pt.z);
+
+          const col = isStigma ? new THREE.Color(0xb51e68) : new THREE.Color().lerpColors(C_NECTARY_LIME, C_SOFT_WHITE, u);
+          colPistil.push(col.r, col.g, col.b);
+        }
+      }
+
+      for (let i = 0; i < Nu_s - 1; i++) {
+        for (let j = 0; j < Nv_s; j++) {
+          const nextJ = (j + 1) % Nv_s;
+          idxPistil.push(i * Nv_s + j, (i + 1) * Nv_s + j, i * Nv_s + nextJ);
+          idxPistil.push((i + 1) * Nv_s + j, (i + 1) * Nv_s + nextJ, i * Nv_s + nextJ);
+        }
+      }
+
+      const pistilGeom = new THREE.BufferGeometry();
+      pistilGeom.setAttribute("position", new THREE.Float32BufferAttribute(posPistil, 3));
+      pistilGeom.setAttribute("color", new THREE.Float32BufferAttribute(colPistil, 3));
+      pistilGeom.setIndex(idxPistil);
+      pistilGeom.computeVertexNormals();
+      group.add(new THREE.Mesh(pistilGeom, stemMaterial));
+
+      // 2. Six Stamens (Filament + Anther)
+      for (let k = 0; k < 6; k++) {
+        const az = k * (Math.PI / 3.0) + 0.26;
+        const ca = Math.cos(az);
+        const sa = Math.sin(az);
+        const flare = (0.27 + 0.03 * (k % 2)) * scale;
+        const hTip = (0.88 + 0.04 * (k % 3)) * scale;
+
+        const fp0 = [0.028 * scale * ca, 0.02 * scale, 0.028 * scale * sa];
+        const fp1 = [0.075 * scale * ca, 0.34 * scale, 0.075 * scale * sa];
+        const fp2 = [0.195 * scale * ca, 0.68 * scale, 0.195 * scale * sa];
+        const fp3 = [flare * ca, hTip, flare * sa];
+
+        const fPts = [];
+        for (let i = 0; i <= 16; i++) {
+          const u = i / 16;
+          const pos = evalCubicBezier(fp0, fp1, fp2, fp3, u).applyMatrix4(basis).add(center);
+          fPts.push(pos);
+        }
+        const filGeom = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(fPts), 16, 0.009 * scale, 6, false);
+        const filMesh = new THREE.Mesh(filGeom, new THREE.MeshStandardMaterial({
+          color: 0xfff0fb,
+          roughness: 0.3,
+          metalness: 0.1
+        }));
+        group.add(filMesh);
+
+        // Anther at tip (bilobed ellipsoid)
+        const antherGeom = new THREE.SphereGeometry(0.032 * scale, 8, 6);
+        antherGeom.scale(1.0, 2.4, 0.7);
+        const antherCol = [];
+        for (let v = 0; v < antherGeom.attributes.position.count; v++) {
+          antherCol.push(C_ANTHER_GOLD.r, C_ANTHER_GOLD.g, C_ANTHER_GOLD.b);
+        }
+        antherGeom.setAttribute("color", new THREE.Float32BufferAttribute(antherCol, 3));
+        const antherMesh = new THREE.Mesh(antherGeom, antherMaterial);
+        antherMesh.position.copy(fPts[fPts.length - 1]);
+        antherMesh.rotation.set(Math.random() * 0.4, az, Math.PI / 4);
+        group.add(antherMesh);
+      }
+
+      return group;
+    }
+
+    // --- LILY BUD ---
+    function buildLilyBudGeometry(center, basis, scale, isCracking) {
+      const group = new THREE.Group();
+      for (let k = 0; k < 3; k++) {
+        const az = k * (Math.PI * 2.0 / 3.0);
+        const tepalGeom = buildLilyTepalGeometry(
+          center, basis, az, false, scale * 0.75, isCracking ? 0.22 : 0.08, "bud"
+        );
+        const mesh = new THREE.Mesh(tepalGeom, petalMaterial);
+        group.add(mesh);
+      }
+      return group;
+    }
+
+    // ========================================================================
+    // 6. ASSEMBLE COMPLETE 3D BOUQUET SCENE
+    // ========================================================================
+    // 1. Three Main Stems
+    const stemsSpec = [
+      {
+        p0: [0.03, -2.55, 0.02], p1: [0.09, -1.35, 0.06],
+        p2: [0.14, -0.35, 0.04], p3: [0.10, 0.34, 0.10], rb: 0.048, rt: 0.034
+      },
+      {
+        p0: [-0.06, -2.55, -0.04], p1: [-0.14, -1.25, -0.05],
+        p2: [-0.18, -0.10, -0.02], p3: [-0.14, 0.82, -0.04], rb: 0.046, rt: 0.032
+      },
+      {
+        p0: [0.00, -2.55, -0.08], p1: [-0.04, -1.40, -0.10],
+        p2: [0.02, -0.20, -0.09], p3: [0.03, 1.28, -0.10], rb: 0.042, rt: 0.027
+      }
+    ];
+
+    const stemCurves = [];
+    stemsSpec.forEach(spec => {
+      const { geom, posArr, tanArr } = buildStemGeometry(spec.p0, spec.p1, spec.p2, spec.p3, spec.rb, spec.rt);
+      const mesh = new THREE.Mesh(geom, stemMaterial);
+      bouquetGroup.add(mesh);
+      stemCurves.push({ posArr, tanArr });
+    });
+
+    // 2. Five Branching Pedicels
+    const pedicelsSpec = [
+      { p0: [0.12, 0.08, 0.07], p1: [0.19, 0.20, 0.15], p2: [0.24, 0.29, 0.23], p3: [0.27, 0.36, 0.30], rb: 0.030, rt: 0.025 },
+      { p0: [-0.15, 0.52, -0.03], p1: [-0.23, 0.68, 0.04], p2: [-0.29, 0.80, 0.10], p3: [-0.34, 0.90, 0.15], rb: 0.028, rt: 0.024 },
+      { p0: [-0.14, -0.45, -0.04], p1: [-0.25, -0.34, 0.05], p2: [-0.33, -0.25, 0.12], p3: [-0.38, -0.18, 0.18], rb: 0.027, rt: 0.023 },
+      { p0: [0.02, 1.12, -0.09], p1: [0.05, 1.30, -0.06], p2: [0.07, 1.46, -0.04], p3: [0.08, 1.60, -0.02], rb: 0.025, rt: 0.021 },
+      { p0: [0.10, 0.34, 0.10], p1: [0.28, 0.66, 0.02], p2: [0.42, 0.94, -0.04], p3: [0.50, 1.16, -0.08], rb: 0.025, rt: 0.021 }
+    ];
+    pedicelsSpec.forEach(spec => {
+      const { geom } = buildStemGeometry(spec.p0, spec.p1, spec.p2, spec.p3, spec.rb, spec.rt, 20, 8);
+      const mesh = new THREE.Mesh(geom, stemMaterial);
+      bouquetGroup.add(mesh);
+    });
+
+    // 3. Lanceolate Leaves Along Stems
+    const leavesSpec = [
+      { s: 0, u: 5,  az: 0.45,  l: 0.92, w: 0.17, a: 0.35, tw: 0.20 },
+      { s: 0, u: 9,  az: 2.35,  l: 1.00, w: 0.18, a: 0.36, tw: -0.16 },
+      { s: 0, u: 14, az: -1.15, l: 1.04, w: 0.19, a: 0.33, tw: 0.22 },
+      { s: 0, u: 19, az: 0.85,  l: 0.94, w: 0.17, a: 0.30, tw: -0.18 },
+      { s: 0, u: 24, az: -0.55, l: 0.84, w: 0.16, a: 0.27, tw: 0.14 },
+      { s: 1, u: 7,  az: -2.25, l: 0.94, w: 0.17, a: 0.35, tw: -0.20 },
+      { s: 1, u: 12, az: 3.05,  l: 1.02, w: 0.18, a: 0.34, tw: 0.16 },
+      { s: 1, u: 17, az: -1.65, l: 0.98, w: 0.18, a: 0.32, tw: -0.22 },
+      { s: 1, u: 23, az: 2.25,  l: 0.88, w: 0.16, a: 0.29, tw: 0.18 },
+      { s: 2, u: 10, az: -0.25, l: 0.88, w: 0.16, a: 0.34, tw: 0.15 },
+      { s: 2, u: 16, az: 1.25,  l: 0.92, w: 0.17, a: 0.31, tw: -0.18 },
+      { s: 2, u: 22, az: -2.85, l: 0.82, w: 0.15, a: 0.28, tw: 0.16 }
+    ];
+    leavesSpec.forEach(spec => {
+      const origin = stemCurves[spec.s].posArr[spec.u];
+      const stemDir = stemCurves[spec.s].tanArr[spec.u];
+      const geom = buildLeafGeometry(origin, stemDir, spec.az, spec.l, spec.w, spec.a, spec.tw);
+      const mesh = new THREE.Mesh(geom, leafMaterial);
+      bouquetGroup.add(mesh);
+    });
+
+    // 4. Three Blooming Oriental Lilies
+    const flowersSpec = [
+      {
+        center: new THREE.Vector3(0.27, 0.36, 0.30),
+        dir: new THREE.Vector3(0.22, 0.50, 0.84),
+        scale: 0.90, openness: 1.00, rot: 0.22, variant: "stargazer"
+      },
+      {
+        center: new THREE.Vector3(-0.34, 0.90, 0.15),
+        dir: new THREE.Vector3(-0.24, 0.58, 0.78),
+        scale: 0.84, openness: 0.95, rot: 0.75, variant: "soft_rose"
+      },
+      {
+        center: new THREE.Vector3(-0.38, -0.18, 0.18),
+        dir: new THREE.Vector3(-0.30, 0.46, 0.83),
+        scale: 0.76, openness: 0.82, rot: -0.32, variant: "blush_ivory"
+      }
+    ];
+
+    const flowerGroups = [];
+    flowersSpec.forEach(f => {
+      const flGroup = new THREE.Group();
+      const basis = buildBasisFromDir(f.dir);
+
+      // 3 Outer Tepals
+      for (let k = 0; k < 3; k++) {
+        const az = f.rot + k * (Math.PI * 2.0 / 3.0);
+        const geom = buildLilyTepalGeometry(f.center, basis, az, false, f.scale, f.openness, f.variant);
+        const mesh = new THREE.Mesh(geom, petalMaterial);
+        flGroup.add(mesh);
+
+        // Additive wireframe isoline overlay
+        const wireGeom = new THREE.WireframeGeometry(geom);
+        const wireLine = new THREE.LineSegments(wireGeom, wireframeMaterial);
+        flGroup.add(wireLine);
+      }
+
+      // 3 Inner Tepals
+      for (let k = 0; k < 3; k++) {
+        const az = f.rot + (k + 0.5) * (Math.PI * 2.0 / 3.0);
+        const geom = buildLilyTepalGeometry(f.center, basis, az, true, f.scale, f.openness, f.variant);
+        const mesh = new THREE.Mesh(geom, petalMaterial);
+        flGroup.add(mesh);
+
+        const wireGeom = new THREE.WireframeGeometry(geom);
+        const wireLine = new THREE.LineSegments(wireGeom, wireframeMaterial);
+        flGroup.add(wireLine);
+      }
+
+      // Stamens & Pistil
+      const reproGroup = buildStamensAndPistil(f.center, basis, f.scale);
+      flGroup.add(reproGroup);
+
+      bouquetGroup.add(flGroup);
+      flowerGroups.push(flGroup);
+    });
+
+    // 5. Two Lily Buds
+    const bud1Basis = buildBasisFromDir(new THREE.Vector3(0.06, 0.95, 0.16));
+    const bud1 = buildLilyBudGeometry(new THREE.Vector3(0.08, 1.60, -0.02), bud1Basis, 0.80, true);
+    bouquetGroup.add(bud1);
+
+    const bud2Basis = buildBasisFromDir(new THREE.Vector3(0.36, 0.90, 0.12));
+    const bud2 = buildLilyBudGeometry(new THREE.Vector3(0.50, 1.16, -0.08), bud2Basis, 0.74, false);
+    bouquetGroup.add(bud2);
+
+    // 6. Floating Botanical Pollen & Stardust Sparkles
+    const nParticles = 120;
+    const pGeom = new THREE.BufferGeometry();
+    const pPositions = new Float32Array(nParticles * 3);
+    const pPhases = new Float32Array(nParticles);
+    const pSpeeds = new Float32Array(nParticles);
+
+    for (let i = 0; i < nParticles; i++) {
+      pPositions[i * 3 + 0] = (Math.random() - 0.5) * 3.2;
+      pPositions[i * 3 + 1] = (Math.random() - 0.5) * 4.2;
+      pPositions[i * 3 + 2] = (Math.random() - 0.5) * 2.6;
+      pPhases[i] = Math.random() * Math.PI * 2.0;
+      pSpeeds[i] = 0.2 + Math.random() * 0.4;
+    }
+    pGeom.setAttribute("position", new THREE.BufferAttribute(pPositions, 3));
+
+    // Circular glowing particle texture
+    function createCircleTexture() {
+      const c = document.createElement("canvas");
+      c.width = 64; c.height = 64;
+      const ctx = c.getContext("2d");
+      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+      grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+      grad.addColorStop(0.35, "rgba(255, 120, 210, 0.85)");
+      grad.addColorStop(0.75, "rgba(255, 28, 145, 0.35)");
+      grad.addColorStop(1, "rgba(255, 28, 145, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+      return new THREE.CanvasTexture(c);
+    }
+    const particleTexture = createCircleTexture();
+
+    const pMaterial = new THREE.PointsMaterial({
+      color: 0xffaae6,
+      map: particleTexture,
+      size: isMobile ? 0.085 : 0.11,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const particles = new THREE.Points(pGeom, pMaterial);
+    scene.add(particles);
+
+    let animTime = 0.0;
+    const DURATION = 13.0;
+    let isPaused = false;
+
+
+
+    // ========================================================================
+    // 8. INTERACTIVE 3D ORBIT & TOUCH SYSTEM
+    // ========================================================================
+    let isDragging = false;
+    let prevMouseX = 0;
+    let prevMouseY = 0;
+    let curRotX = 0.0;
+    let curRotY = 0.0;
+    let targetRotX = 0.0;
+    let targetRotY = 0.0;
+
+    function onPointerDown(e) {
+      isDragging = true;
+      prevMouseX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+      prevMouseY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+      attemptAutoplay();
+    }
+
+    function onPointerMove(e) {
+      if (!isDragging) return;
+      const clientX = e.clientX || (e.touches && e.touches[0].clientX) || 0;
+      const clientY = e.clientY || (e.touches && e.touches[0].clientY) || 0;
+      const dx = clientX - prevMouseX;
+      const dy = clientY - prevMouseY;
+      prevMouseX = clientX;
+      prevMouseY = clientY;
+
+      targetRotY += dx * 0.007;
+      targetRotX = clamp(targetRotX + dy * 0.005, -0.6, 0.6);
+    }
+
+    function onPointerUp() {
+      isDragging = false;
+    }
+
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("mousemove", onPointerMove);
+    window.addEventListener("mouseup", onPointerUp);
+
+    window.addEventListener("touchstart", onPointerDown, { passive: true });
+    window.addEventListener("touchmove", onPointerMove, { passive: true });
+    window.addEventListener("touchend", onPointerUp, { passive: true });
+
+    // Wheel zoom
+    window.addEventListener("wheel", (e) => {
+      camera.position.z = clamp(camera.position.z + e.deltaY * 0.0025, 3.2, 7.5);
+    }, { passive: true });
+
+    // Keyboard shortcuts
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") {
+        isPaused = !isPaused;
+      } else if (e.code === "KeyR") {
+        animTime = 0.0;
+      }
+    });
+
+    // ========================================================================
+    // 9. ANIMATION LOOP (LOCKED 60 FPS, ZERO ALLOCATIONS)
+    // ========================================================================
+    let lastStamp = performance.now();
+
+    function renderLoop(now) {
+      requestAnimationFrame(renderLoop);
+      const delta = Math.min((now - lastStamp) / 1000.0, 0.08);
+      lastStamp = now;
+
+      if (!isPaused) {
+        animTime += delta;
+      }
+
+      // Loop time or hold in showcase stage
+      const cycleTime = animTime % (DURATION + 10.0);
+      const activeT = Math.min(cycleTime, DURATION);
+
+      // Wireframe blueprint fade-in & crossfade to solid petals
+      const wireOpacity = (activeT < 4.6)
+        ? smootherstep(1.5, 3.0, activeT) * 0.75
+        : (1.0 - smootherstep(5.5, 9.5, activeT)) * 0.75;
+      wireframeMaterial.opacity = Math.max(0.02, wireOpacity);
+
+      // Bloom growth scaling
+      const bloomProg = smootherstep(1.5, 8.5, activeT);
+      const scaleCurrent = 0.25 + 0.75 * bloomProg;
+      bouquetGroup.scale.set(scaleCurrent, scaleCurrent, scaleCurrent);
+
+      // Turntable rotation with inertia
+      if (!isDragging) {
+        targetRotY += 0.0035; // gentle continuous cinematic turntable
+      }
+      curRotY += (targetRotY - curRotY) * 0.08;
+      curRotX += (targetRotX - curRotX) * 0.08;
+
+      bouquetGroup.rotation.y = curRotY;
+      bouquetGroup.rotation.x = curRotX;
+
+      // Update Floating Sparkles
+      const posAttr = pGeom.attributes.position;
+      const pArr = posAttr.array;
+      for (let i = 0; i < nParticles; i++) {
+        pArr[i * 3 + 1] += delta * pSpeeds[i];
+        pArr[i * 3 + 0] += Math.sin(now * 0.001 + pPhases[i]) * 0.0012;
+        if (pArr[i * 3 + 1] > 2.6) {
+          pArr[i * 3 + 1] = -2.2;
+          pArr[i * 3 + 0] = (Math.random() - 0.5) * 3.2;
+        }
+      }
+      posAttr.needsUpdate = true;
+
+      // Render Frame
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(renderLoop);
+
+    // ========================================================================
+    // 10. RESIZE & LIFECYCLE MANAGEMENT
+    // ========================================================================
+    function onResize() {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(isMobile ? 1.5 : Math.min(window.devicePixelRatio, 2.0));
+    }
+    window.addEventListener("resize", onResize, { passive: true });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        isPaused = true;
+        if (!bgMusic.paused) bgMusic.pause();
+      } else {
+        isPaused = false;
+        lastStamp = performance.now();
+        if (audioStarted && !isMuted) bgMusic.play();
+      }
+    });
+
+  })();
+  </script>
+</body>
+</html>

@@ -1,9 +1,20 @@
 # Neon Purple Lily Animation 🌸
 
-A Python-generated 3D-style animated Oriental lily bouquet, recolored in Errorythm's neon-purple visual theme. The animation is rendered as a vertical video suitable for Reels and YouTube Shorts.
+A Python-generated 3D-style animated Oriental lily bouquet, recolored in Errorythm's neon-purple visual theme with an interactive 60 FPS WebGL live edition and auto-playing background music.
+
+[![Live on Vercel](https://img.shields.io/badge/Live%20Website-Vercel-ff0065?style=for-the-badge&logo=vercel&logoColor=white)](https://butterfly-krrish21.vercel.app)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-butterfly-181717?style=for-the-badge&logo=github)](https://github.com/krrish-codes-it/butterfly)
+[![Python Script](https://img.shields.io/badge/Python-OpenCV%20%2B%20NumPy-6ee787?style=for-the-badge&logo=python&logoColor=white)](errorythm_lily_neon_purple.py)
+
+---
+
+### 🔗 Live Deployment Link
+👉 **Live Interactive Website:** [https://butterfly-krrish21.vercel.app](https://butterfly-krrish21.vercel.app)
+
+---
 
 <p align="center">
-  <img src="preview.png" alt="Neon purple lily bouquet preview" width="320" />
+  <img src="preview.png" alt="Neon purple lily bouquet preview" width="320" style="border-radius: 12px; box-shadow: 0 0 24px rgba(255, 0, 101, 0.4);" />
 </p>
 
 ## Features
